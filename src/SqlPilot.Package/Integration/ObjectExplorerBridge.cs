@@ -44,12 +44,6 @@ namespace SqlPilot.Package.Integration
             return _objectExplorerService;
         }
 
-        public object GetObjectExplorerServicePublic()
-        {
-            ThreadHelper.ThrowIfNotOnUIThread();
-            return GetObjectExplorerService();
-        }
-
         private object GetObjectExplorerControl()
         {
             ThreadHelper.ThrowIfNotOnUIThread();
@@ -137,67 +131,57 @@ namespace SqlPilot.Package.Integration
         }
 
         /// <summary>
-        /// The server name each Database Engine root carries in its URN context
-        /// (<c>Server[@Name='...']</c>), in tree order.
+        /// The INodeInformation of an object's node, or null when Object Explorer has none
+        /// for it. Loads whatever levels of the tree are not loaded yet, on this thread.
         /// </summary>
-        private List<string> GetRootUrnServerNames()
+        /// <remarks>
+        /// Looks only under the server the object was indexed from, recognised by the
+        /// connection name both sides read off the same root. The same database and object
+        /// on another connected server is a different object, so there is no falling back
+        /// to the other roots, and no guessing from names that look alike.
+        /// </remarks>
+        public object FindNode(DatabaseObject obj)
         {
-            const string prefix = "Server[@Name='";
-            var names = new List<string>();
+            ThreadHelper.ThrowIfNotOnUIThread();
 
-            foreach (var nodeInfo in GetRootNodeInfos())
+            var oeService = GetObjectExplorerService();
+            var findNode = oeService?.GetType().GetMethod("FindNode", BindingFlags.Public | BindingFlags.Instance);
+            if (findNode == null) return null;
+
+            foreach (var root in GetRootNodeInfos())
             {
-                var ctx = nodeInfo.GetType().GetProperty("Context")?.GetValue(nodeInfo)?.ToString();
-                if (string.IsNullOrEmpty(ctx) || !ctx.StartsWith(prefix)) continue;
+                if (!IsOnServer(root, obj.ServerName)) continue;
 
-                int end = ctx.IndexOf('\'', prefix.Length);
-                if (end > prefix.Length)
-                    names.Add(ctx.Substring(prefix.Length, end - prefix.Length));
+                // Analysis Services and the like can be connected under the same name.
+                var rootUrn = GetContext(root);
+                if (rootUrn == null || !rootUrn.StartsWith("Server[", StringComparison.Ordinal)) continue;
+
+                var urn = ObjectUrn.Build(rootUrn, obj);
+                if (urn == null) return null;
+
+                // SSMS searches every connected server for the URN, and two servers can
+                // carry the same name in theirs.
+                var node = findNode.Invoke(oeService, new object[] { urn });
+                if (node != null && IsOnServer(node, obj.ServerName)) return node;
             }
 
-            return names;
+            return null;
         }
 
-        private static bool IsPrefixMatch(string a, string b)
-            => a.StartsWith(b, StringComparison.OrdinalIgnoreCase)
-               || b.StartsWith(a, StringComparison.OrdinalIgnoreCase);
+        private static string GetContext(object nodeInfo)
+            => nodeInfo.GetType().GetProperty("Context")?.GetValue(nodeInfo)?.ToString();
+
+        private static bool IsOnServer(object nodeInfo, string serverName)
+        {
+            var conn = nodeInfo.GetType().GetProperty("Connection")?.GetValue(nodeInfo);
+            var name = conn?.GetType().GetProperty("ServerName")?.GetValue(conn)?.ToString();
+            return string.Equals(name, serverName, StringComparison.OrdinalIgnoreCase);
+        }
 
         public ConnectionDescriptor GetConnectionInfo(string serverName)
         {
             _connectionCache.TryGetValue(serverName, out var conn);
             return conn;
-        }
-
-        /// <summary>
-        /// Returns all URN-style server names currently shown as roots in Object Explorer,
-        /// with the best prefix-match candidate listed first. Callers that need to
-        /// resolve an object URN (e.g. for <c>FindNode</c>) should try each in order
-        /// until one succeeds. This handles the IP-vs-hostname case where the logical
-        /// connection name (a raw IP address) doesn't match the URN name OE registered
-        /// (the resolved hostname).
-        /// </summary>
-        public System.Collections.Generic.List<string> GetCandidateUrnServerNames(string logicalServerName)
-        {
-            ThreadHelper.ThrowIfNotOnUIThread();
-
-            var candidates = new System.Collections.Generic.List<string>();
-
-            string bestMatch = null;
-            foreach (var rootServer in GetRootUrnServerNames())
-            {
-                if (bestMatch == null && IsPrefixMatch(logicalServerName, rootServer))
-                    bestMatch = rootServer;
-                else
-                    candidates.Add(rootServer);
-            }
-
-            if (bestMatch != null) candidates.Insert(0, bestMatch);
-            bool hasLogical = false;
-            foreach (var c in candidates)
-                if (string.Equals(c, logicalServerName, StringComparison.OrdinalIgnoreCase)) { hasLogical = true; break; }
-            if (!hasLogical) candidates.Add(logicalServerName);
-
-            return candidates;
         }
 
         private void TryGetFromSelectedNodes(List<string> results, HashSet<string> seen)

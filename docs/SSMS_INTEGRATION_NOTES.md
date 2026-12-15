@@ -342,7 +342,9 @@ Azure SQL Database (`*.database.windows.net`) differs from on-prem SQL Server in
 
 SSMS's internal Object Explorer URNs use the logical short name, not the full FQDN. `foo.database.windows.net` becomes `Server[@Name='foo']`. If you build a URN from `ConnectionDescriptor.ServerName` (which has the full FQDN), `IObjectExplorerService.FindNode` returns null and table-based actions (Edit Top N Rows, etc.) silently fall back.
 
-**Fix**: walk the OE tree root nodes and extract each root's `Context` property (which carries the URN as SSMS stored it). Match by prefix against the logical server name, and use the extracted root server name when building URNs. See `ObjectExplorerBridge.GetCandidateUrnServerNames`: it always walks the roots and returns the best prefix match first, then the other roots, then the logical name, and the caller tries each in turn. There is no on-prem shortcut, because an on-prem logical name (a raw IP address, `HOST\INSTANCE`) can differ from the URN name too.
+**Fix**: never write the server part of a URN yourself. `ObjectExplorerBridge.FindNode` picks the root whose `Connection.ServerName` is the name the object was indexed under (both are read off the same property, so they are equal, not merely similar), takes that root's `Context` as it stands, and `ObjectUrn.Build` appends the database and the object. This covers on-prem names too, where the connection name (a raw IP address, an alias) can differ from the one in the URN.
+
+**Do not guess the root, and do not try the others when the object is not found.** Until this, the first root whose URN name was a prefix of the connection name (or the other way round) was tried first and then every other root in turn. With `HOST` and `HOST\SQLEXPRESS` both connected, or with the table hidden from the right root by an Object Explorer filter, Edit Data could open the table of the same name on the wrong server. `IObjectExplorerService.FindNode` itself searches all connected servers for the URN, so the node it returns is checked against the connection name as well.
 
 ### `USE [database]` is not supported
 
