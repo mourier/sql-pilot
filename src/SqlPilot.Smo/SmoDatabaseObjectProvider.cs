@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -40,6 +41,13 @@ namespace SqlPilot.Smo
             // Otherwise it is of another SMO (SSMS 20: 17 against our 16) and its string is for
             // a SqlClient we don't have; SMO 16 rejects "Multiple Active Result Sets" for one.
             // Carry over what both drivers know. See "SSMS 20 loads two SMO versions" in the notes.
+
+            // Ours has no certificate file to match. Dropping the file would accept any certificate
+            // Windows trusts for this server name, where Object Explorer accepts only that one.
+            if (connection.RequiresServerCertificateMatch)
+                throw new NotSupportedException(
+                    "SQL Pilot did not connect: on this version of SSMS it cannot check the server against a certificate file");
+
             var serverConn = new ServerConnection();
             serverConn.ServerInstance = connection.ServerName;
             // SMO 16 cannot open an encrypted connection to LocalDB, which never leaves the machine.

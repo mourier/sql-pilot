@@ -44,42 +44,60 @@ namespace SqlPilot.Core.Database
         /// </summary>
         public bool TrustsServerCertificate
             => !IsAnyOf(EncryptSetting, "Strict")
-                && IsAnyOf(ReadKeyword("TrustServerCertificate", "Trust Server Certificate"), "True", "Yes");
+                && IsAnyOf(ReadKeyword("TrustServerCertificate"), "True", "Yes");
 
         /// <summary>
         /// The name the server certificate is to be checked against when it is not the
         /// server name, or null. SSMS 20 and 22 only.
         /// </summary>
         public string HostNameInCertificate
-            => ReadKeyword("HostNameInCertificate", "Host Name In Certificate");
+            => ReadKeyword("HostNameInCertificate");
 
         /// <summary>
         /// The path of a certificate file the server's certificate must match exactly, or
         /// null. Microsoft.Data.SqlClient only, so SSMS 20 and 22.
         /// </summary>
         public string ServerCertificate
-            => ReadKeyword("ServerCertificate", "Server Certificate");
+            => ReadKeyword("ServerCertificate");
 
-        // The value under the first spelling present. Null when there is none or the string
+        /// <summary>
+        /// Whether Microsoft.Data.SqlClient holds the server to <see cref="ServerCertificate"/>.
+        /// It ignores the file when told to trust the certificate, and does not encrypt to LocalDB.
+        /// With encryption off it still checks if the server forces encryption, so that counts.
+        /// </summary>
+        public bool RequiresServerCertificateMatch
+            => ServerCertificate != null && !TrustsServerCertificate && !IsLocalDbServerName(ServerName);
+
+        // The keyword's value, whichever way it is spelled. Null when it is absent or the string
         // does not parse, which the properties above read as "encrypt, and do not trust".
-        private string ReadKeyword(params string[] spellings)
+        private string ReadKeyword(string keyword)
         {
             if (string.IsNullOrEmpty(ConnectionString)) return null;
             try
             {
-                var builder = new DbConnectionStringBuilder { ConnectionString = ConnectionString };
-                foreach (var spelling in spellings)
-                {
-                    if (!builder.TryGetValue(spelling, out var value)) continue;
-                    var text = value?.ToString().Trim();
-                    return string.IsNullOrEmpty(text) ? null : text;
-                }
-                return null;
+                var builder = new SpacelessConnectionStringBuilder { ConnectionString = ConnectionString };
+                var text = builder.TryGetValue(keyword, out var value) ? value?.ToString().Trim() : null;
+                return string.IsNullOrEmpty(text) ? null : text;
             }
             catch (ArgumentException)
             {
                 return null;
             }
+        }
+
+        // Files keywords without their spaces. The base class sets or removes each one in the
+        // order written, so when a string has both spellings the last wins, as in SqlClient.
+        private sealed class SpacelessConnectionStringBuilder : DbConnectionStringBuilder
+        {
+            public override object this[string keyword]
+            {
+                get => base[Spaceless(keyword)];
+                set => base[Spaceless(keyword)] = value;
+            }
+
+            public override bool Remove(string keyword) => base.Remove(Spaceless(keyword));
+
+            private static string Spaceless(string keyword) => keyword?.Replace(" ", "");
         }
 
         private static bool IsAnyOf(string value, params string[] candidates)

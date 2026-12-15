@@ -122,6 +122,46 @@ namespace SqlPilot.Core.Tests
                 .ServerCertificate.Should().Be(expected);
         }
 
+        // SqlClient takes the spellings for one keyword and the last one written wins. The last
+        // two strings repeat a spelling, which a plain DbConnectionStringBuilder moves forward.
+        [Theory]
+        [InlineData("TrustServerCertificate=True;Trust Server Certificate=False", false)]
+        [InlineData("TrustServerCertificate=False;Trust Server Certificate=True", true)]
+        [InlineData("Trust Server Certificate=True;TrustServerCertificate=False", false)]
+        [InlineData("Trust Server Certificate=False;TrustServerCertificate=True", true)]
+        [InlineData("TrustServerCertificate=True;Trust Server Certificate=", false)]
+        [InlineData("Trust Server Certificate=True;TrustServerCertificate=True;Trust Server Certificate=False", false)]
+        [InlineData("TrustServerCertificate=False;Trust Server Certificate=False;TrustServerCertificate=True", true)]
+        public void TrustsServerCertificate_TakesTheLastSpellingWritten(string keywords, bool expected)
+        {
+            new ConnectionDescriptor { ConnectionString = "Data Source=myhost;Encrypt=True;" + keywords }
+                .TrustsServerCertificate.Should().Be(expected);
+        }
+
+        [Theory]
+        [InlineData("Encrypt=True;Server Certificate=sql.cer")]
+        [InlineData("Encrypt=True;Trust Server Certificate=False;Server Certificate=sql.cer")]
+        [InlineData("Encrypt=False;Server Certificate=sql.cer")]
+        [InlineData("Encrypt=Strict;Trust Server Certificate=True;Server Certificate=sql.cer")]
+        public void RequiresServerCertificateMatch_WhenAFileIsGivenAndTrustIsOff(string keywords)
+        {
+            new ConnectionDescriptor { ServerName = "myhost", ConnectionString = "Data Source=myhost;" + keywords }
+                .RequiresServerCertificateMatch.Should().BeTrue();
+        }
+
+        [Theory]
+        [InlineData("myhost", "Encrypt=True")]
+        [InlineData("myhost", "Encrypt=True;Server Certificate=")]
+        [InlineData("myhost", "Encrypt=True;Host Name In Certificate=sql.contoso.com")]
+        // The driver ignores the file when told to trust, and does not encrypt to LocalDB.
+        [InlineData("myhost", "Encrypt=True;Trust Server Certificate=True;Server Certificate=sql.cer")]
+        [InlineData(@"(localdb)\MSSQLLocalDB", "Encrypt=True;Server Certificate=sql.cer")]
+        public void RequiresServerCertificateMatch_IsOffOtherwise(string serverName, string keywords)
+        {
+            new ConnectionDescriptor { ServerName = serverName, ConnectionString = keywords }
+                .RequiresServerCertificateMatch.Should().BeFalse();
+        }
+
         [Fact]
         public void AStringThatDoesNotParse_EncryptsAndDoesNotTrust()
         {
