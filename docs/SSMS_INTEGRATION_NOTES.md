@@ -13,11 +13,14 @@ Read this before touching the integration layer.
 
 One LocalDB server with Windows authentication each time. Not rerun on these builds: several servers, Azure SQL.
 
-Encryption and certificate trust (see *SSMS 20 loads two SMO versions*), checked on 2026-11-28 with a SQL login through `tools/TlsFront` (see *Testing encryption without a SQL Server*):
+Encryption and certificate trust (see *SSMS 20 loads two SMO versions*), checked with a SQL login through `tools/TlsFront` (see *Testing encryption without a SQL Server*):
 
-- **Inside SSMS 22.12.1**, through 22.9's redesigned Connect dialog. Encrypt Mandatory with Trust Server Certificate ticked, against a certificate Windows does not trust: indexing, ALTER and a connected query window all work (before, ALTER came back as "Could not retrieve definition"). With trust clear and `Server Certificate` pointing at the server's certificate: the same three work. Then with the server's certificate swapped for another: Refresh ends in *"Could not index 127.0.0.1,14333 (The certificate is not valid for the requested usage)"* and no login is sent.
-- **Outside the IDE**, the same connection code run against each version's own SMO, `ConnectionDlg` and SqlClient: indexing, ALTER and the query-window connection connect when trust is ticked and are refused when it is not, on 18, 20 and 22; plain LocalDB is unaffected.
-- Not run: SSMS 18 and 20 in the IDE with this build, and a certificate in the Windows trust store.
+- **Inside SSMS 20.2 and 22.12.1** (2026-12-15), Encrypt Mandatory against a certificate Windows does not trust:
+  - Trust ticked: indexing, Refresh, search, ALTER in a connected query window, Select Data and Edit Data work on both. Before, ALTER on 22 came back as "Could not retrieve definition".
+  - Trust clear, `Server Certificate` pointing at the server's certificate: the same all work on 22. On 20 Object Explorer connects and SQL Pilot does not, with the reason in the status bar and no connection from it at the server.
+  - The server's certificate then swapped for another (22 only): Refresh ends in *"Could not index 127.0.0.1,14333 (The certificate is not valid for the requested usage)"* and no login is sent.
+- **Outside the IDE** (2026-11-28), the same connection code run against each version's own SMO, `ConnectionDlg` and SqlClient: indexing, ALTER and the query-window connection connect when trust is ticked and are refused when it is not, on 18, 20 and 22; plain LocalDB is unaffected.
+- Not run: SSMS 18 in the IDE with this build, a real SQL Server with encryption, a certificate in the Windows trust store, `Host Name In Certificate`, Entra authentication, and Design Table over an encrypted connection.
 
 ## Object Explorer Tree
 
@@ -326,7 +329,7 @@ Consequences:
 - The two drivers differ when the client does not ask for encryption and the server forces it: `Microsoft.Data.SqlClient` (SSMS 20's and 22's own) still validates the certificate unless told to trust it, `System.Data.SqlClient` (SSMS 18, and SQL Pilot on SSMS 20) does not.
 - **Query windows follow the same rule by a third route.** They connect through SSMS's own driver on every version, so `CreateUIConnectionInfo` passes on the four things that decide how the server is authenticated, under SSMS's own names: `ENCRYPT_CONNECTION` (the `Encrypt` value as written), `TRUST_SERVER_CERTIFICATE`, `HOST_NAME_IN_CERTIFICATE`, and `Server Certificate` through `OtherParams`. Until this it added `TrustServerCertificate=True` through `OtherParams` whatever the dialog said, and on SSMS 18 the window was not encrypted even when Object Explorer's connection was. Nothing else from the dialog reaches the window yet (timeouts, application intent, Entra authentication, other Additional Connection Parameters).
 - Do not ask Object Explorer for its own `UIConnectionInfo`. `ConnectionCache.GetUIConnectionInfo(SqlOlapConnectionInfoBase)` (non-public, `ObjectExplorer.dll`, all three versions) looks like the way, but it opens a connection to the server as a side effect.
-- So on SSMS 20, with trust clear, a server reached with `Server Certificate` gets working query windows but no index and no scripts, and so does one reached with `Host Name In Certificate` unless its certificate also names the server as typed. The way out is for SQL Pilot to use SSMS 20's own SMO 17 there, which means a third build of `SqlPilot.Smo` and moving the SMO calls in `ScriptingBridge` behind it; not done.
+- So on SSMS 20, with trust clear, SQL Pilot has nothing to offer for a server reached with `Server Certificate`, nor for one reached with `Host Name In Certificate` unless its certificate also names the server as typed. The query-window connection itself would work, but there is no way to it: every action starts from an indexed object, and the pane lists nothing for a server that is not indexed, recents included. The way out is for SQL Pilot to use SSMS 20's own SMO 17 there, which means a third build of `SqlPilot.Smo` and moving the SMO calls in `ScriptingBridge` behind it; not done.
 - Any cast of an Object Explorer object to an SMO type (`RawConnectionInfo as SqlOlapConnectionInfoBase`) is null on SSMS 20. `DesignTable` relies on one, so **Design Table does nothing on SSMS 20** (checked on 20.2: no designer opens, no error). It works on SSMS 22. Not fixed: `ManagedConnectionWrapper` implements `IManagedConnection` against SMO 16's `SqlOlapConnectionInfoBase`, and SSMS 20's `ScriptFactory` wants the SMO 17 one.
 
 To see a swallowed exception in a Release build, trace the CLR with ETW: `logman start x -p "{e13c0d23-ccbc-4e12-931b-d9cc2eee27e4}" 0x8000 2 -o x.etl -ets` (needs Performance Log Users), then read event 80 with `Get-WinEvent -Path x.etl -Oldest`. Keyword `0x8` level 4 lists assembly loads with their paths.
@@ -459,6 +462,13 @@ The text of a query window is `TextPattern` on the element of class `WpfTextView
 tab's name says whether it is connected (`SQLQuery1.sql - server.database (login (spid))`).
 Closing SSMS with an unsaved query raises a `Save` / `Don't Save` / `Cancel` window; a pending
 connection error raises *"an operation is blocking user input ... shut down anyway?"* first.
+Close it that way rather than killing it: after a kill, the next start can open with a
+`Recovered Files` prompt in front of the `Connect` window, and the files in it may be the user's.
+
+SSMS 20's `Connect to Server` dialog has traps of its own. Typing `M` to pick `Mandatory` can
+tick `Remember password` instead (its mnemonic); Mandatory was already selected here.
+`BM_GETCHECK` reads 0 for a ticked box, so check the box on screen. `Additional Connection
+Parameters` is tab 3 (`TCM_SETCURFOCUS`), and `Alt+E` puts the focus in its text box.
 
 ### Testing encryption without a SQL Server
 
