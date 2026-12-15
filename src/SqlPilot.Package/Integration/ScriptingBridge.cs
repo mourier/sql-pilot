@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Specialized;
 using System.Diagnostics;
 using System.Reflection;
 using System.Text;
@@ -505,9 +506,8 @@ namespace SqlPilot.Package.Integration
         private static void SetAdvancedOption(object uiConn, string key, string value)
         {
             if (value == null) return;
-            var options = uiConn.GetType().GetProperty("AdvancedOptions")?.GetValue(uiConn);
-            options?.GetType().GetProperty("Item", new[] { typeof(string) })
-                ?.SetValue(options, value, new object[] { key });
+            if (uiConn.GetType().GetProperty("AdvancedOptions")?.GetValue(uiConn) is NameValueCollection options)
+                options[key] = value;
         }
 
         private static object FindEnumValue(string enumTypeName, int value)

@@ -28,7 +28,7 @@ namespace SqlPilot.Smo
         /// asks for the encryption and the certificate trust that the Object Explorer
         /// connection in <paramref name="connection"/> asked for, no more and no less.
         /// </summary>
-        public static ServerConnection CreateServerConnection(ConnectionDescriptor connection)
+        private static ServerConnection CreateServerConnection(ConnectionDescriptor connection)
         {
             // Object Explorer's connection is of our own SMO (SSMS 18, 22): its string was
             // written for our SqlClient and already says everything the Connect dialog did.

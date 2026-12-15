@@ -349,13 +349,7 @@ SSMS's internal Object Explorer URNs use the logical short name, not the full FQ
 Azure SQL rejects `USE` — each query window must bind directly to a target database at connection time. When opening a query via `ScriptFactory.CreateNewBlankScript`, set `AdvancedOptions["DATABASE"]` on the `UIConnectionInfo` *before* calling it, and do **not** prepend a `USE [db] GO` header to the script:
 
 ```csharp
-if (isAzure)
-{
-    var advProp = uiConn.GetType().GetProperty("AdvancedOptions");
-    var adv = advProp?.GetValue(uiConn);  // IDictionary<string,string> via reflection
-    var indexer = adv.GetType().GetProperty("Item", new[] { typeof(string) });
-    indexer?.SetValue(adv, obj.DatabaseName, new object[] { "DATABASE" });
-}
+if (isAzure) SetAdvancedOption(uiConn, "DATABASE", obj.DatabaseName);
 ```
 
 The query window will open already bound to the right database.
@@ -453,7 +447,7 @@ found by name: `Server Name` (combo box), `Authentication`, `User Name`, `Passwo
 (`Mandatory` / `Optional` / `Strict ...`), the `Trust Server Certificate` check box and
 `Host Name In Certificate`. `AdvancedPropertiesButton` opens `Advanced Properties`, which
 has `Server Certificate`, `Packet Size` and the rest. The second tab holds the whole thing as
-`connectionStringTextBox`; Object Explorer's connections are `Pooling=False;Packet Size=4096`.
+`connectionStringTextBox`, where it reads `Pooling=False;Packet Size=4096`.
 `ValuePattern.SetValue` works on all of them, the password box included. Leave the
 connection-string tab for reading: a connection made by pasting a string there and pressing
 `Apply` logged in once and never appeared in Object Explorer, with no error.
@@ -517,7 +511,7 @@ load `SqlPilot.Smo.dll` in a console app with an `AssemblyResolve` handler that 
 SSMS's `Common7\IDE` (plus `PublicAssemblies`, where SSMS 22 keeps `System.Text.Json`, and
 `Extensions\Application` on SSMS 20), make a
 `SqlConnectionInfo` of SSMS's own SMO to stand in for Object Explorer's, and call
-`CreateServerConnection`. For SSMS 20 load both SMO copies, as it does. The query-window
+`SmoDatabaseObjectProvider.CreateServer`. For SSMS 20 load both SMO copies, as it does. The query-window
 connection can be had the same way: `CreateUIConnectionInfo`, then
 `UIConnectionInfoUtil.GetCoreConnectionInfo`, then connect with SSMS's own `ServerConnection`.
 

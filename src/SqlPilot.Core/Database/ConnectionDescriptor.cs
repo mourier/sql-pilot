@@ -72,11 +72,11 @@ namespace SqlPilot.Core.Database
         // does not parse, which the properties above read as "encrypt, and do not trust".
         private string ReadKeyword(string keyword)
         {
-            if (string.IsNullOrEmpty(ConnectionString)) return null;
             try
             {
                 var builder = new SpacelessConnectionStringBuilder { ConnectionString = ConnectionString };
-                var text = builder.TryGetValue(keyword, out var value) ? value?.ToString().Trim() : null;
+                builder.TryGetValue(keyword, out var value);
+                var text = value?.ToString().Trim();
                 return string.IsNullOrEmpty(text) ? null : text;
             }
             catch (ArgumentException)
@@ -91,13 +91,15 @@ namespace SqlPilot.Core.Database
         {
             public override object this[string keyword]
             {
-                get => base[Spaceless(keyword)];
                 set => base[Spaceless(keyword)] = value;
             }
 
             public override bool Remove(string keyword) => base.Remove(Spaceless(keyword));
 
-            private static string Spaceless(string keyword) => keyword?.Replace(" ", "");
+            public override bool TryGetValue(string keyword, out object value)
+                => base.TryGetValue(Spaceless(keyword), out value);
+
+            private static string Spaceless(string keyword) => keyword.Replace(" ", "");
         }
 
         private static bool IsAnyOf(string value, params string[] candidates)
