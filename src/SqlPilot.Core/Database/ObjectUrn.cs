@@ -1,3 +1,5 @@
+using System;
+
 namespace SqlPilot.Core.Database
 {
     /// <summary>
@@ -14,14 +16,40 @@ namespace SqlPilot.Core.Database
         /// <returns>The URN, or null for a type that has no node of its own.</returns>
         public static string Build(string rootUrn, DatabaseObject obj)
         {
-            string type = SmoTypeName(obj.ObjectType);
+            string type = TypeName(obj.ObjectType);
             if (type == null) return null;
 
-            return $"{rootUrn}/Database[@Name='{Escape(obj.DatabaseName)}']"
+            return ForDatabase(rootUrn, obj)
                 + $"/{type}[@Name='{Escape(obj.ObjectName)}' and @Schema='{Escape(obj.SchemaName)}']";
         }
 
-        private static string SmoTypeName(DatabaseObjectType type)
+        /// <summary>The URN of the database the object is in.</summary>
+        public static string ForDatabase(string rootUrn, DatabaseObject obj)
+            => $"{rootUrn}/Database[@Name='{Escape(obj.DatabaseName)}']";
+
+        /// <summary>
+        /// Whether an Object Explorer folder can have nodes of a type somewhere below it,
+        /// going by the folder's <c>QueryHint</c>: a list of types separated by semicolons,
+        /// each with an optional filter or path after it. Special kinds have names of their
+        /// own there that end in the type (<c>ExternalTable</c>, <c>DroppedLedgerView</c>).
+        /// A folder without a hint can hold anything.
+        /// </summary>
+        public static bool FolderMayHold(string queryHint, string typeName)
+        {
+            if (string.IsNullOrEmpty(queryHint)) return true;
+
+            foreach (var entry in queryHint.Split(';'))
+            {
+                int end = entry.IndexOfAny(new[] { '[', '/' });
+                var name = (end < 0 ? entry : entry.Substring(0, end)).Trim();
+                if (name.EndsWith(typeName, StringComparison.Ordinal)) return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>The type's name in a URN, or null when it has no node of its own.</summary>
+        public static string TypeName(DatabaseObjectType type)
         {
             switch (type)
             {

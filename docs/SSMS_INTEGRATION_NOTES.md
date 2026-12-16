@@ -20,7 +20,9 @@ Encryption and certificate trust (see *SSMS 20 loads two SMO versions*), checked
   - Trust clear, `Server Certificate` pointing at the server's certificate: the same all work on 22. On 20 Object Explorer connects and SQL Pilot does not, with the reason in the status bar and no connection from it at the server.
   - The server's certificate then swapped for another (22 only): Refresh ends in *"Could not index 127.0.0.1,14333 (The certificate is not valid for the requested usage)"* and no login is sent.
 - **Outside the IDE** (2026-11-28), the same connection code run against each version's own SMO, `ConnectionDlg` and SqlClient: indexing, ALTER and the query-window connection connect when trust is ticked and are refused when it is not, on 18, 20 and 22; plain LocalDB is unaffected.
-- Not run: SSMS 18 in the IDE with this build, a real SQL Server with encryption, a certificate in the Windows trust store, `Host Name In Certificate`, Entra authentication, and Design Table over an encrypted connection.
+- Not run: SSMS 18 in the IDE with that build, a real SQL Server with encryption, a certificate in the Windows trust store, `Host Name In Certificate`, Entra authentication, and Design Table over an encrypted connection.
+
+Locate in Object Explorer, and Edit Data with the same table on two connected servers (2026-12-16): SSMS 18.12.1, 20.2 and 22.12.1, two LocalDB servers with Windows authentication, every object type, starting from a collapsed tree. A filtered folder on 22 only, a folder still loading on 20 only.
 
 ## Object Explorer Tree
 
@@ -54,12 +56,32 @@ When you get `treeView.SelectedNode`, it's an `ExplorerHierarchyNode` (extends `
 
 To get the real tree node, you must:
 1. Call `FindNode` to get the `INodeInformation`
-2. Call `SynchronizeTree(nodeInfo)` which navigates + selects it in the tree
+2. Call `SynchronizeTree(nodeInfo)` which navigates + selects it in the tree (not always: see the next section)
 3. Then read `treeView.SelectedNode` — now it's a real `ExplorerHierarchyNode` with TreeNode attached
 
-### SynchronizeTree can trigger connection dialogs
+### Selecting an object in the tree (Locate in Object Explorer)
 
-`SynchronizeTree` walks down the tree expanding each level. If any level isn't yet cached, it triggers a new connection to load it. This can pop up the "Connect to Server" dialog. To avoid: ensure the user has already expanded the relevant database folder in OE before calling it.
+`ObjectExplorerBridge.NavigateToObjectAsync` walks the tree nodes from the server root down to the object and hands the node it finds to `SynchronizeTree`, which brings Object Explorer to the front, selects the node and expands it. The tree does not have to be expanded first, and no connection dialog appears (an earlier version of these notes warned of one): a level that is not loaded is loaded by `ExplorerHierarchyNode.EnumerateChildren(false)`, synchronously, over the connection Object Explorer already has.
+
+**`FindNode` followed by `SynchronizeTree` is not enough**, although it is the obvious way and works for most objects. `FindNode` searches Object Explorer's data model, which also holds folders the tree does not show, because the tree definition has one variant of many folders per range of server versions. There are two *Scalar-valued Functions* folders, for instance, up to version 12 and from 13. A function found through the hidden one has no tree node, and `SynchronizeTree` then returns without doing or saying anything: on SSMS 22, the first attempt at a scalar function failed on both test servers, and a later one could work. (The failure was seen; the hidden folder as its cause is read from the tree definition and the decompiled lookup.) `FindNode` is fine where only the `INodeInformation` is needed (Edit Top N Rows).
+
+What the walk relies on:
+
+- **A folder has the same `Context` (URN) as the node it is in.** Anything else is an object. So no folder names are needed, and they would be localized anyway.
+- **`nodeInfo["QueryHint"]` lists the types a folder holds**, separated by semicolons, each possibly followed by a filter or a path. `ObjectUrn.FolderMayHold` uses it to leave the other folders alone, so locating a procedure does not load every table first. Special kinds have hint names of their own that *end* in the type (`ExternalTable`, `FileTable`, `GraphTable`, `DroppedLedgerTable`, `DroppedLedgerView`), and a folder without a hint can hold anything.
+- **Skip `Server/Database/DatabaseDiagramsFolder`** (`UrnPath`), as SSMS's own search does: opening it can offer to install the diagram support objects.
+- **A node whose `Expanding` is true is being loaded on another thread** and has no children to look at yet. The walk gives up and is repeated until it is done, for up to 20 seconds.
+
+The tree definitions are embedded resources of `ObjectExplorer.dll`, named `*explorerhier.xml`, and the one used depends on the server's edition: `sqlexpressexplorerhier.xml` for Express *and LocalDB*, others for Managed Instance and Fabric. **What LocalDB shows is therefore not what a full SQL Server shows.** The rules above were checked against the definitions of SSMS 18, 20 and 22 for both, but run only against LocalDB.
+
+Not found, with a message under the results:
+
+- an object hidden by a filter on its folder;
+- a temporal history table, which sits under its own table rather than in the folder.
+
+Not run: SSMS 22's *Group by schema*. Only the full SQL Server definition supports it, so the button is grey for LocalDB. Going by the code it works: the schema folders have the database's URN like any other folder, and the walk opens the object's own schema first.
+
+To test with a slow folder, hold a schema lock (`BEGIN TRAN; ALTER VIEW ...; WAITFOR DELAY '00:00:08'; ROLLBACK`), expand *Views* by hand, and locate that view while the folder says *(expanding...)*.
 
 ### Enumerating connected servers
 
@@ -583,7 +605,7 @@ For user-visible messages, use the SQL Pilot status bar (`IndexStatus.Text`).
 - **ScheduleSqlScriptAsOneStep** — opens the SQL Agent Job Schedule dialog, not a query
 - **WPF InputBinding on main window** for Ctrl+D — doesn't intercept when SQL editor has focus
 - **System.Text.Json** for persistence — breaks on SSMS 18 due to System.Memory version
-- **`SynchronizeTree` without pre-expanded tree** — triggers connection dialogs
+- **`FindNode` + `SynchronizeTree` to select an object in the tree** — silently does nothing for some of them, scalar functions first of all. See *Selecting an object in the tree*.
 - **Building against SSMS 22's SMO and expecting it to work on SSMS 18** — version mismatch at runtime
 - **Passing a `nodeInfo` from `FindNode` to `OpenTableHelperClass.EditTopNRows` without setting `Connection.DatabaseName` first** — triggers a new connection dialog because the connection defaults to master/empty
 - **`<CreateVsixContainer>true</CreateVsixContainer>` on `SqlPilot.Package.csproj`** to get a `.vsix` out of the build — produces **no** `.vsix`. The VSSDK `CreateVsixContainer` target never imports because `source.extension.vsixmanifest` is only auto-globbed as a plain `None` item in this SDK-style project; the property is read but no target runs (verified via `-v:diagnostic`). Instead, the release builds the `.vsix` by zipping a copy of the assembled `SSMS22/` release folder plus a generated `[Content_Types].xml` (an OPC ZIP), which guarantees payload parity with the installer via the shared `build/SqlPilotDlls.txt`. See `release.yml` and `docs/ARCHITECTURE.md` § Modern `.vsix` artifact.

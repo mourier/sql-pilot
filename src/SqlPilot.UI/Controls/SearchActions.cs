@@ -19,6 +19,9 @@ namespace SqlPilot.UI.Controls
         public const string ScriptAlter = "ScriptAlter";
         public const string Execute = "Execute";
 
+        /// <summary>Select the object's node in Object Explorer. Offered for every type.</summary>
+        public const string Locate = "Locate";
+
         /// <summary>Handled locally inside SearchControl — not routed to the Package.</summary>
         public const string ToggleFavorite = "ToggleFavorite";
     }

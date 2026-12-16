@@ -51,5 +51,40 @@ namespace SqlPilot.Core.Tests
         {
             ObjectUrn.Build(Root, Obj(DatabaseObjectType.Schema)).Should().BeNull();
         }
+
+        [Fact]
+        public void ForDatabase_IsTheStartOfTheObjectUrn()
+        {
+            var obj = Obj(DatabaseObjectType.Table, "Bob's");
+
+            ObjectUrn.ForDatabase(Root, obj).Should().Be("Server[@Name='HOST']/Database[@Name='Bob''s']");
+            ObjectUrn.Build(Root, obj).Should().StartWith(ObjectUrn.ForDatabase(Root, obj) + "/");
+        }
+
+        // Hints as the hierarchy definitions of SSMS 18, 20 and 22 carry them.
+        [Theory]
+        [InlineData("Table", "Table")]
+        [InlineData("ExternalTable", "Table")]
+        [InlineData("FileTable", "Table")]
+        [InlineData("DroppedLedgerView", "View")]
+        [InlineData("UserDefinedFunction[(@FunctionType=3 or @FunctionType=2)]", "UserDefinedFunction")]
+        [InlineData("StoredProcedure;UserDefinedFunction;UserDefinedAggregate", "UserDefinedFunction")]
+        [InlineData("Database[@IsDatabaseSnapshot = 1]/Option", "Database")]
+        [InlineData(null, "Table")]
+        [InlineData("", "Table")]
+        public void FolderMayHold_AcceptsAFolderThatCouldContainTheType(string hint, string type)
+        {
+            ObjectUrn.FolderMayHold(hint, type).Should().BeTrue();
+        }
+
+        [Theory]
+        [InlineData("View", "Table")]
+        [InlineData("StoredProcedure;UserDefinedFunction;UserDefinedTableType", "Table")]
+        [InlineData("UserDefinedFunction[@FunctionType=1]", "StoredProcedure")]
+        [InlineData("ServiceBroker/BrokerPriority;ServiceBroker/ServiceQueue", "Synonym")]
+        public void FolderMayHold_RejectsAFolderOfOtherTypes(string hint, string type)
+        {
+            ObjectUrn.FolderMayHold(hint, type).Should().BeFalse();
+        }
     }
 }

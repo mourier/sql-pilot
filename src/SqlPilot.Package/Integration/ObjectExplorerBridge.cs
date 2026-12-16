@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Reflection;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.VisualStudio.Shell;
 using SqlPilot.Core.Database;
+using Task = System.Threading.Tasks.Task;
 
 namespace SqlPilot.Package.Integration
 {
@@ -110,15 +113,11 @@ namespace SqlPilot.Package.Integration
             // child controls, so searching its Controls for one finds nothing.
             if (!(GetObjectExplorerControl() is TreeView treeView)) return infos;
 
-            var nodeInfoType = ReflectionTypeCache.FindType(NodeInformationTypeName);
-            if (nodeInfoType == null) return infos;
-
             foreach (TreeNode root in treeView.Nodes)
             {
                 try
                 {
-                    // OE tree nodes hand out their INodeInformation as a service.
-                    var nodeInfo = (root as IServiceProvider)?.GetService(nodeInfoType);
+                    var nodeInfo = GetNodeInfo(root);
                     if (nodeInfo != null) infos.Add(nodeInfo);
                 }
                 catch (Exception ex)
@@ -168,8 +167,14 @@ namespace SqlPilot.Package.Integration
             return null;
         }
 
-        private static string GetContext(object nodeInfo)
-            => nodeInfo.GetType().GetProperty("Context")?.GetValue(nodeInfo)?.ToString();
+        // OE tree nodes hand out their INodeInformation as a service.
+        private static object GetNodeInfo(TreeNode node)
+        {
+            var nodeInfoType = ReflectionTypeCache.FindType(NodeInformationTypeName);
+            return nodeInfoType == null ? null : (node as IServiceProvider)?.GetService(nodeInfoType);
+        }
+
+        private static string GetContext(object nodeInfo) => GetProperty(nodeInfo, "Context");
 
         private static bool IsOnServer(object nodeInfo, string serverName)
         {
@@ -239,11 +244,153 @@ namespace SqlPilot.Package.Integration
             return serverName;
         }
 
-        public bool NavigateToObject(string serverName, string databaseName, string schemaName, string objectName, string objectType)
+        /// <summary>
+        /// Select an object's node in Object Explorer, expanded, opening the tree down to
+        /// it. False when the tree has no node for it: a filter on the folder hides it, it
+        /// was dropped since it was indexed, or it is a temporal history table, which sits
+        /// under its own table rather than in the folder. UI thread only.
+        /// </summary>
+        public async Task<bool> NavigateToObjectAsync(DatabaseObject obj)
         {
-            ThreadHelper.ThrowIfNotOnUIThread();
-            // TODO: implement using FindNode + SynchronizeTree
+            // A folder that is already loading fills in on another thread, so it cannot be
+            // read yet. Give it as long as a slow server may reasonably need.
+            for (int attempt = 0; attempt < 100; attempt++)
+            {
+                if (TryNavigateToObject(obj, out bool stillLoading)) return true;
+                if (!stillLoading) return false;
+                await Task.Delay(200);
+            }
+
             return false;
         }
+
+        private bool TryNavigateToObject(DatabaseObject obj, out bool stillLoading)
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            stillLoading = false;
+
+            // Loading the folders on the way blocks this thread while the server answers.
+            var cursor = Cursor.Current;
+            Cursor.Current = Cursors.WaitCursor;
+            try
+            {
+                var node = FindTreeNode(obj, ref stillLoading);
+                if (node == null) return false;
+
+                var oeService = GetObjectExplorerService();
+                var synchronize = oeService?.GetType().GetMethod("SynchronizeTree", BindingFlags.Public | BindingFlags.Instance);
+                if (synchronize == null) return false;
+
+                // Brings Object Explorer to the front, selects the node and expands it.
+                synchronize.Invoke(oeService, new[] { GetNodeInfo(node) });
+                return node.IsSelected;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"SqlPilot NavigateToObject: {ex.InnerException?.Message ?? ex.Message}");
+                return false;
+            }
+            finally
+            {
+                Cursor.Current = cursor;
+            }
+        }
+
+        /// <summary>
+        /// The object's node in the tree itself, loading the folders above it.
+        /// </summary>
+        /// <remarks>
+        /// Not <see cref="FindNode"/>: that also looks in folders Object Explorer has but
+        /// does not show (there is one Scalar-valued Functions folder per range of server
+        /// versions), and what it finds there has no tree node to select.
+        /// </remarks>
+        private TreeNode FindTreeNode(DatabaseObject obj, ref bool stillLoading)
+        {
+            var typeName = ObjectUrn.TypeName(obj.ObjectType);
+            if (typeName == null || !(GetObjectExplorerControl() is TreeView treeView)) return null;
+
+            foreach (TreeNode root in treeView.Nodes)
+            {
+                var rootInfo = GetNodeInfo(root);
+                if (rootInfo == null || !IsOnServer(rootInfo, obj.ServerName)) continue;
+
+                var rootUrn = GetContext(rootInfo);
+                if (rootUrn == null || !rootUrn.StartsWith("Server[", StringComparison.Ordinal)) continue;
+
+                var database = FindBelow(root, ObjectUrn.ForDatabase(rootUrn, obj), "Database", null, ref stillLoading);
+                if (database == null) continue;
+
+                var node = FindBelow(database, ObjectUrn.Build(rootUrn, obj), typeName, obj.SchemaName, ref stillLoading);
+                if (node != null) return node;
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Looks for a URN among a node's children and in the folders between. A folder is
+        /// recognised by having the same URN as the node it is in.
+        /// </summary>
+        private static TreeNode FindBelow(
+            TreeNode parent, string urn, string typeName, string schemaName, ref bool stillLoading)
+        {
+            if (!LoadChildren(parent))
+            {
+                stillLoading = true;
+                return null;
+            }
+
+            var parentUrn = GetContext(GetNodeInfo(parent));
+            var folders = new List<KeyValuePair<int, TreeNode>>();
+
+            foreach (TreeNode child in parent.Nodes)
+            {
+                var info = GetNodeInfo(child);
+                if (info == null) continue;
+
+                var childUrn = GetContext(info);
+                if (childUrn == urn) return child;
+                if (childUrn != parentUrn) continue;
+
+                // Opening this one can ask to install the diagram support objects.
+                if (GetProperty(info, "UrnPath") == "Server/Database/DatabaseDiagramsFolder") continue;
+
+                var hint = GetQueryHint(info);
+                if (!ObjectUrn.FolderMayHold(hint, typeName)) continue;
+
+                // Grouped by schema, there is a folder per schema, and opening the object's
+                // own first saves loading the others. Folders that do not say what they
+                // hold (Storage, Query Store) come last.
+                int rank = schemaName != null && GetProperty(info, "Name") == schemaName ? 0
+                    : string.IsNullOrEmpty(hint) ? 2 : 1;
+                folders.Add(new KeyValuePair<int, TreeNode>(rank, child));
+            }
+
+            foreach (var folder in folders.OrderBy(f => f.Key))
+            {
+                var found = FindBelow(folder.Value, urn, typeName, schemaName, ref stillLoading);
+                if (found != null) return found;
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Loads a node's children on this thread, unless they are there already. False
+        /// when another thread is still at it.
+        /// </summary>
+        private static bool LoadChildren(TreeNode node)
+        {
+            var type = node.GetType();
+            type.GetMethod("EnumerateChildren", new[] { typeof(bool) })?.Invoke(node, new object[] { false });
+            return !(type.GetProperty("Expanding")?.GetValue(node) is bool expanding && expanding);
+        }
+
+        private static string GetQueryHint(object nodeInfo)
+            => nodeInfo.GetType().GetProperty("Item", new[] { typeof(string) })
+                ?.GetValue(nodeInfo, new object[] { "QueryHint" })?.ToString();
+
+        private static string GetProperty(object nodeInfo, string name)
+            => nodeInfo.GetType().GetProperty(name)?.GetValue(nodeInfo)?.ToString();
     }
 }

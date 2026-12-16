@@ -57,6 +57,7 @@ SQL Pilot is a modern, from-scratch replacement. Same fast workflow, all the sam
 - **Search scope** — the filter button (funnel icon, `Alt+S`) opens a checkbox tree of your connected servers and their databases. Uncheck what you don't care about and it drops out of search *and* stops being indexed; exclusions persist across SSMS restarts. Everything is in scope until you say otherwise, and new databases on an in-scope server are picked up automatically.
 - **Keyboard-driven** — type to filter, arrows to navigate, Enter to act, Right for the secondary action, Space for the context menu. No mouse needed.
 - **Type-aware context actions** — Select Top N, Edit Top N (the real editable grid, not a SELECT script), Design Table, Script Create, Modify, Execute. Tables get *Edit Data*. Procedures and functions get *Execute*. Views get *Modify View*.
+- **Locate in Object Explorer** — in the context menu of every object (`Space`, then `L`). Opens the tree down to the object and expands it, so a table's indexes, keys and triggers are one click away however many tables there are.
 - **Favorites** — pin objects you use constantly, persisted across SSMS restarts.
 - **Recent objects** — automatically tracks your most recently accessed objects per session.
 - **Azure SQL Database** — full support, including the URN domain stripping, `USE [db]` rejection, and 3-part-name restrictions that SSMS doesn't tell you about.
