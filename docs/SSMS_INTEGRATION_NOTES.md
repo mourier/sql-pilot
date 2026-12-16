@@ -22,7 +22,7 @@ Encryption and certificate trust (see *SSMS 20 loads two SMO versions*), checked
 - **Outside the IDE** (2026-11-28), the same connection code run against each version's own SMO, `ConnectionDlg` and SqlClient: indexing, ALTER and the query-window connection connect when trust is ticked and are refused when it is not, on 18, 20 and 22; plain LocalDB is unaffected.
 - Not run: SSMS 18 in the IDE with that build, a real SQL Server with encryption, a certificate in the Windows trust store, `Host Name In Certificate`, Entra authentication, and Design Table over an encrypted connection.
 
-Locate in Object Explorer, and Edit Data with the same table on two connected servers (2026-12-16): SSMS 18.12.1, 20.2 and 22.12.1, two LocalDB servers with Windows authentication, every object type, starting from a collapsed tree. A filtered folder on 22 only, a folder still loading on 20 and 22.
+Locate in Object Explorer, and Edit Data with the same table on two connected servers (2026-12-16): SSMS 18.12.1, 20.2 and 22.12.1, two LocalDB servers with Windows authentication, every object type, starting from a collapsed tree, and a table hidden by a filter. A folder still loading on 20 and 22 only.
 
 ## Object Explorer Tree
 
