@@ -156,24 +156,7 @@ namespace SqlPilot.Package.Integration
 
             try
             {
-                var oeBridge = _package?.ObjectExplorerBridge;
-                var oeService = oeBridge?.GetObjectExplorerServicePublic();
-                if (oeService == null) goto fallback;
-
-                var findNodeMethod = oeService.GetType().GetMethod("FindNode", BindingFlags.Public | BindingFlags.Instance);
-                if (findNodeMethod == null) goto fallback;
-
-                // Try each candidate server name from OE until one resolves.
-                // Handles IP-vs-hostname mismatches (connecting via a raw IP
-                // while OE stored the resolved hostname) by enumerating every
-                // OE root URN.
-                object nodeInfo = null;
-                foreach (var serverName in oeBridge.GetCandidateUrnServerNames(obj.ServerName))
-                {
-                    string candidateUrn = $"Server[@Name='{serverName}']/Database[@Name='{obj.DatabaseName}']/Table[@Name='{obj.ObjectName}' and @Schema='{obj.SchemaName}']";
-                    nodeInfo = findNodeMethod.Invoke(oeService, new object[] { candidateUrn });
-                    if (nodeInfo != null) break;
-                }
+                var nodeInfo = _package?.ObjectExplorerBridge?.FindNodeInfo(obj);
                 if (nodeInfo == null) goto fallback;
 
                 // Set DatabaseName on the node's Connection so EditTopNRows reuses

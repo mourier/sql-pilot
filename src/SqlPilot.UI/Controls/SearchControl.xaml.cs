@@ -174,12 +174,13 @@ namespace SqlPilot.UI.Controls
                     break;
             }
 
-            AddFavoriteFooter(menu);
+            AddCommonFooter(menu);
         }
 
-        private void AddFavoriteFooter(ContextMenu menu)
+        private void AddCommonFooter(ContextMenu menu)
         {
             menu.Items.Add(new Separator());
+            menu.Items.Add(MakeItem("_Locate in Object Explorer", SearchActions.Locate, null, false));
             menu.Items.Add(MakeItem("Toggle _Favorite", SearchActions.ToggleFavorite, null, false));
         }
 

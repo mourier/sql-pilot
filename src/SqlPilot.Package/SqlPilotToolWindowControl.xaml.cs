@@ -317,6 +317,9 @@ namespace SqlPilot.Package
                 case SearchActions.DesignTable:
                     _package.ScriptingBridge.DesignTable(obj);
                     break;
+                case SearchActions.Locate:
+                    _ = LocateAsync(obj);
+                    break;
                 case SearchActions.Secondary: // hunting-dog parity for Right-arrow
                     switch (obj.ObjectType)
                     {
@@ -349,6 +352,16 @@ namespace SqlPilot.Package
                     }
                     break;
             }
+        }
+
+        private async Task LocateAsync(DatabaseObject obj)
+        {
+            bool found = await _package.ObjectExplorerBridge.NavigateToObjectAsync(obj);
+
+            // The line under the results, which the next search replaces.
+            ViewModel.StatusText = found
+                ? $"Located {obj.QualifiedName}"
+                : $"Could not find {obj.QualifiedName} in Object Explorer (a filter may be hiding it)";
         }
 
         private async void RefreshButton_Click(object sender, RoutedEventArgs e)

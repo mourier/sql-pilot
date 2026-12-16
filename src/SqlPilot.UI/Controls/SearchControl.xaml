@@ -141,6 +141,8 @@
         </Grid.ColumnDefinitions>
         <TextBlock Grid.Column="0"
                    Text="{Binding StatusText}"
+                   ToolTip="{Binding StatusText}"
+                   TextTrimming="CharacterEllipsis"
                    FontSize="10"
                    Foreground="{DynamicResource SecondaryForeground}" />
         <TextBlock Grid.Column="1"
