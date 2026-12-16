@@ -70,6 +70,7 @@ namespace SqlPilot.Core.Tests
         [InlineData("UserDefinedFunction[(@FunctionType=3 or @FunctionType=2)]", "UserDefinedFunction")]
         [InlineData("StoredProcedure;UserDefinedFunction;UserDefinedAggregate", "UserDefinedFunction")]
         [InlineData("Database[@IsDatabaseSnapshot = 1]/Option", "Database")]
+        [InlineData("StoredProcedure[@IsSystemObject = false()]", "StoredProcedure")]
         [InlineData(null, "Table")]
         [InlineData("", "Table")]
         public void FolderMayHold_AcceptsAFolderThatCouldContainTheType(string hint, string type)
@@ -82,7 +83,10 @@ namespace SqlPilot.Core.Tests
         [InlineData("StoredProcedure;UserDefinedFunction;UserDefinedTableType", "Table")]
         [InlineData("UserDefinedFunction[@FunctionType=1]", "StoredProcedure")]
         [InlineData("ServiceBroker/BrokerPriority;ServiceBroker/ServiceQueue", "Synonym")]
-        public void FolderMayHold_RejectsAFolderOfOtherTypes(string hint, string type)
+        [InlineData("DatabaseDiagram", "Table")]
+        [InlineData("Table[@IsSystemObject = true()]", "Table")]
+        [InlineData("View[@IsSystemObject=1]", "View")]
+        public void FolderMayHold_RejectsAFolderOfOtherTypesOrSystemObjects(string hint, string type)
         {
             ObjectUrn.FolderMayHold(hint, type).Should().BeFalse();
         }

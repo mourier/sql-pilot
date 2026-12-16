@@ -1,9 +1,11 @@
 using System;
+using System.Text.RegularExpressions;
 
 namespace SqlPilot.Core.Database
 {
     /// <summary>
-    /// Builds the URN that identifies an object's node in Object Explorer.
+    /// What it takes to find an object's node in Object Explorer: the URN that identifies
+    /// it, and which folders can lead to it.
     /// </summary>
     public static class ObjectUrn
     {
@@ -32,7 +34,8 @@ namespace SqlPilot.Core.Database
         /// going by the folder's <c>QueryHint</c>: a list of types separated by semicolons,
         /// each with an optional filter or path after it. Special kinds have names of their
         /// own there that end in the type (<c>ExternalTable</c>, <c>DroppedLedgerView</c>).
-        /// A folder without a hint can hold anything.
+        /// A folder without a hint can hold anything. One for system objects is no use,
+        /// since those are not indexed.
         /// </summary>
         public static bool FolderMayHold(string queryHint, string typeName)
         {
@@ -42,7 +45,8 @@ namespace SqlPilot.Core.Database
             {
                 int end = entry.IndexOfAny(new[] { '[', '/' });
                 var name = (end < 0 ? entry : entry.Substring(0, end)).Trim();
-                if (name.EndsWith(typeName, StringComparison.Ordinal)) return true;
+                if (name.EndsWith(typeName, StringComparison.Ordinal) && !SystemObjectsOnly.IsMatch(entry))
+                    return true;
             }
 
             return false;
@@ -62,6 +66,9 @@ namespace SqlPilot.Core.Database
                 default: return null;
             }
         }
+
+        // Written as "= true()" or "=1", depending on the folder.
+        private static readonly Regex SystemObjectsOnly = new Regex(@"@IsSystemObject\s*=\s*(1|true)");
 
         private static string Escape(string name) => name?.Replace("'", "''");
     }

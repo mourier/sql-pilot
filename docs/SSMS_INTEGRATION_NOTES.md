@@ -22,7 +22,7 @@ Encryption and certificate trust (see *SSMS 20 loads two SMO versions*), checked
 - **Outside the IDE** (2026-11-28), the same connection code run against each version's own SMO, `ConnectionDlg` and SqlClient: indexing, ALTER and the query-window connection connect when trust is ticked and are refused when it is not, on 18, 20 and 22; plain LocalDB is unaffected.
 - Not run: SSMS 18 in the IDE with that build, a real SQL Server with encryption, a certificate in the Windows trust store, `Host Name In Certificate`, Entra authentication, and Design Table over an encrypted connection.
 
-Locate in Object Explorer, and Edit Data with the same table on two connected servers (2026-12-16): SSMS 18.12.1, 20.2 and 22.12.1, two LocalDB servers with Windows authentication, every object type, starting from a collapsed tree. A filtered folder on 22 only, a folder still loading on 20 only.
+Locate in Object Explorer, and Edit Data with the same table on two connected servers (2026-12-16): SSMS 18.12.1, 20.2 and 22.12.1, two LocalDB servers with Windows authentication, every object type, starting from a collapsed tree. A filtered folder on 22 only, a folder still loading on 20 and 22.
 
 ## Object Explorer Tree
 
@@ -54,10 +54,7 @@ When you get `treeView.SelectedNode`, it's an `ExplorerHierarchyNode` (extends `
 
 `IObjectExplorerService.FindNode(urn)` returns `INodeInformation` (concrete: `NodeContext`). This is a **detached** node info object — its `TreeNode` property is **null** because it isn't actually attached to the tree.
 
-To get the real tree node, you must:
-1. Call `FindNode` to get the `INodeInformation`
-2. Call `SynchronizeTree(nodeInfo)` which navigates + selects it in the tree (not always: see the next section)
-3. Then read `treeView.SelectedNode` — now it's a real `ExplorerHierarchyNode` with TreeNode attached
+To get the real tree node, walk the tree itself: see the next section.
 
 ### Selecting an object in the tree (Locate in Object Explorer)
 
@@ -69,8 +66,9 @@ What the walk relies on:
 
 - **A folder has the same `Context` (URN) as the node it is in.** Anything else is an object. So no folder names are needed, and they would be localized anyway.
 - **`nodeInfo["QueryHint"]` lists the types a folder holds**, separated by semicolons, each possibly followed by a filter or a path. `ObjectUrn.FolderMayHold` uses it to leave the other folders alone, so locating a procedure does not load every table first. Special kinds have hint names of their own that *end* in the type (`ExternalTable`, `FileTable`, `GraphTable`, `DroppedLedgerTable`, `DroppedLedgerView`), and a folder without a hint can hold anything.
-- **Skip `Server/Database/DatabaseDiagramsFolder`** (`UrnPath`), as SSMS's own search does: opening it can offer to install the diagram support objects.
-- **A node whose `Expanding` is true is being loaded on another thread** and has no children to look at yet. The walk gives up and is repeated until it is done, for up to 20 seconds.
+- **The hint also says when a folder is for system objects** (`Table[@IsSystemObject = true()]`, `View[@IsSystemObject=1]`). SQL Pilot does not index those, so *System Stored Procedures* and its like are not loaded either.
+- **Database Diagrams must not be opened**, since that can offer to install the diagram support objects (SSMS's own search skips it by name). Its hint is `DatabaseDiagram`, so the rule above already leaves it alone.
+- **A node whose `Expanding` is true is being loaded on another thread** and has no children to look at yet. The walk stops there and is repeated until it is done, for up to 20 seconds.
 
 The tree definitions are embedded resources of `ObjectExplorer.dll`, named `*explorerhier.xml`, and the one used depends on the server's edition: `sqlexpressexplorerhier.xml` for Express *and LocalDB*, others for Managed Instance and Fabric. **What LocalDB shows is therefore not what a full SQL Server shows.** The rules above were checked against the definitions of SSMS 18, 20 and 22 for both, but run only against LocalDB.
 
@@ -81,7 +79,7 @@ Not found, with a message under the results:
 
 Not run: SSMS 22's *Group by schema*. Only the full SQL Server definition supports it, so the button is grey for LocalDB. Going by the code it works: the schema folders have the database's URN like any other folder, and the walk opens the object's own schema first.
 
-To test with a slow folder, hold a schema lock (`BEGIN TRAN; ALTER VIEW ...; WAITFOR DELAY '00:00:08'; ROLLBACK`), expand *Views* by hand, and locate that view while the folder says *(expanding...)*.
+To test with a slow folder, hold a schema lock (`BEGIN TRAN; ALTER VIEW ...; WAITFOR DELAY '00:00:08'; ROLLBACK`), expand *Views* by hand, and locate that view while the folder says *(expanding...)*. SSMS 18 is not held up by such a lock, so the case has not been seen there.
 
 ### Enumerating connected servers
 
@@ -364,7 +362,7 @@ Azure SQL Database (`*.database.windows.net`) differs from on-prem SQL Server in
 
 SSMS's internal Object Explorer URNs use the logical short name, not the full FQDN. `foo.database.windows.net` becomes `Server[@Name='foo']`. If you build a URN from `ConnectionDescriptor.ServerName` (which has the full FQDN), `IObjectExplorerService.FindNode` returns null and table-based actions (Edit Top N Rows, etc.) silently fall back.
 
-**Fix**: never write the server part of a URN yourself. `ObjectExplorerBridge.FindNode` picks the root whose `Connection.ServerName` is the name the object was indexed under (both are read off the same property, so they are equal, not merely similar), takes that root's `Context` as it stands, and `ObjectUrn.Build` appends the database and the object. This covers on-prem names too, where the connection name (a raw IP address, an alias) can differ from the one in the URN.
+**Fix**: never write the server part of a URN yourself. `ObjectExplorerBridge.GetServerRoots` picks the root whose `Connection.ServerName` is the name the object was indexed under (both are read off the same property, so they are equal, not merely similar), takes that root's `Context` as it stands, and `ObjectUrn.Build` appends the database and the object. This covers on-prem names too, where the connection name (a raw IP address, an alias) can differ from the one in the URN.
 
 **Do not guess the root, and do not try the others when the object is not found.** Until this, the first root whose URN name was a prefix of the connection name (or the other way round) was tried first and then every other root in turn. With `HOST` and `HOST\SQLEXPRESS` both connected, or with the table hidden from the right root by an Object Explorer filter, Edit Data could open the table of the same name on the wrong server. `IObjectExplorerService.FindNode` itself searches all connected servers for the URN, so the node it returns is checked against the connection name as well.
 
@@ -593,7 +591,7 @@ Plain file copies into `%LocalAppData%\Microsoft\SSMS\<ver>\Extensions\` are **n
 - Write to a file on Desktop (temporary — **never** ship this)
 - Use `IVsActivityLog` (from `SVsActivityLog` service) — appears in SSMS's `ActivityLog.xml` at `%AppData%\Microsoft\SSMS\<ver>\` when launched with `-log`
 
-For user-visible messages, use the SQL Pilot status bar (`IndexStatus.Text`).
+For user-visible messages there are two lines: `IndexStatus.Text` at the top of the pane for indexing and connections, and `ViewModel.StatusText` under the results for what an action did, which the next search replaces.
 
 ## Things We Tried That Don't Work
 

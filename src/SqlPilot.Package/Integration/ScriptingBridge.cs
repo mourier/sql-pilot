@@ -156,7 +156,7 @@ namespace SqlPilot.Package.Integration
 
             try
             {
-                var nodeInfo = _package?.ObjectExplorerBridge?.FindNode(obj);
+                var nodeInfo = _package?.ObjectExplorerBridge?.FindNodeInfo(obj);
                 if (nodeInfo == null) goto fallback;
 
                 // Set DatabaseName on the node's Connection so EditTopNRows reuses
